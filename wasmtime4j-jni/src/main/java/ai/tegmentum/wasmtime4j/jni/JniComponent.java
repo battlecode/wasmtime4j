@@ -125,11 +125,14 @@ public final class JniComponent {
    * given engine. Preopens are parallel arrays (host path, guest path, dir-perm bits, file-perm
    * bits); env is parallel key/value arrays. Anything not granted is denied.
    *
+   * @param linkerHandle the component linker whose host functions the instance links against, or
+   *     0 for none
    * @return native component instance id or 0 on failure
    */
   static native long nativeInstantiateComponentWithWasi(
       long engineHandle,
       long componentHandle,
+      long linkerHandle,
       String[] hostPaths,
       String[] guestPaths,
       int[] dirPermBits,

@@ -40,7 +40,7 @@ pub use wit::{
 };
 
 pub use linker::{
-    add_registered_host_functions_to_linker, add_wasi_nn_to_linker_if_enabled,
+    add_wasi_nn_to_linker_if_enabled,
     component_linker_core, get_component_host_function_registry, parse_wit_path,
     CallbackFsAccessObserver, CallbackMonotonicClock, CallbackRng, CallbackSocketAddrCheck,
     CallbackWallClock, ComponentHostCallback, ComponentHostFunctionEntry,

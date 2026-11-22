@@ -584,6 +584,7 @@ public final class JniComponentLinker<T> extends JniResource implements Componen
             JniComponent.nativeInstantiateComponentWithWasi(
                 engineHandle,
                 componentHandle,
+                nativeHandle,
                 hostPaths,
                 guestPaths,
                 dirPermBits,

@@ -174,12 +174,16 @@ pub extern "system" fn Java_ai_tegmentum_wasmtime4j_jni_JniComponent_nativeInsta
 /// This is the native backing for capability-confined component instantiation: the host
 /// passes the granted preopen dirs (host path, guest path, dir/file permission bits), env
 /// vars, stdio inheritance, and a network allow flag. Everything not granted is denied.
+///
+/// `linker_ptr` is the `ComponentLinker` whose host functions the instance links against, or 0
+/// for none.
 #[no_mangle]
 pub extern "system" fn Java_ai_tegmentum_wasmtime4j_jni_JniComponent_nativeInstantiateComponentWithWasi(
     mut env: JNIEnv,
     _class: JClass,
     engine_ptr: jlong,
     component_ptr: jlong,
+    linker_ptr: jlong,
     host_paths: jni::objects::JObjectArray,
     guest_paths: jni::objects::JObjectArray,
     dir_perm_bits: jni::objects::JIntArray,
@@ -271,6 +275,15 @@ pub extern "system" fn Java_ai_tegmentum_wasmtime4j_jni_JniComponent_nativeInsta
         let component = unsafe {
             crate::component::core::get_component_ref(component_ptr as *const std::os::raw::c_void)?
         };
+        let host_linker = if linker_ptr == 0 {
+            None
+        } else {
+            Some(unsafe {
+                crate::component::component_linker_core::get_component_linker_ref(
+                    linker_ptr as *const std::os::raw::c_void,
+                )?
+            })
+        };
 
         let mut cfg = crate::component::WasiP2Config::default();
         cfg.allow_network = allow_network != 0;
@@ -295,6 +308,7 @@ pub extern "system" fn Java_ai_tegmentum_wasmtime4j_jni_JniComponent_nativeInsta
         let opt = |v: jlong| if v < 0 { None } else { Some(v as u64) };
         Ok(engine.instantiate_component_with_wasi(
             component,
+            host_linker,
             wasi_ctx,
             cfg.fs_access_observer,
             opt(fuel_limit),

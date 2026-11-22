@@ -244,12 +244,10 @@ impl EnhancedComponentEngine {
             })?;
         }
 
-        // Wire in host functions defined via defineFunction (e.g. Fiji's host-callback bridge).
-        // This WASI-capability path builds a fresh linker; without re-registering them here, those
-        // host imports resolve as "not found". Registering ones a component doesn't import is harmless.
-        crate::component::add_registered_host_functions_to_linker(&mut linker)?;
+        // No ComponentLinker is involved on this path, so no host functions are defined: a
+        // component that imports host interfaces must be instantiated through a ComponentLinker.
 
-        // Same story for wasi-nn: this path does not use the caller's
+        // Wasi-nn: this path does not use the caller's
         // ComponentLinker's own wasmtime linker, so `enable_wasi_nn` on
         // that ComponentLinker doesn't propagate here. Replay the wasi:nn
         // bindings onto the fresh linker iff any ComponentLinker has
@@ -312,6 +310,7 @@ impl EnhancedComponentEngine {
     pub fn instantiate_component_with_wasi(
         &self,
         component: &Component,
+        host_linker: Option<&crate::component::ComponentLinker>,
         wasi_ctx: wasmtime_wasi::WasiCtx,
         fs_access_observer: Option<crate::component::CallbackFsAccessObserver>,
         fuel_limit: Option<u64>,
@@ -373,9 +372,11 @@ impl EnhancedComponentEngine {
         })?;
 
         // Wire in host functions defined via defineFunction (e.g. Fiji's host-callback bridge).
-        // This WASI-capability path builds a fresh linker; without re-registering them here, those
-        // host imports resolve as "not found". Registering ones a component doesn't import is harmless.
-        crate::component::add_registered_host_functions_to_linker(&mut linker)?;
+        // This WASI-capability path builds a fresh linker, so copy them from the caller's
+        // ComponentLinker — only that linker's, so instances of different linkers stay isolated.
+        if let Some(host_linker) = host_linker {
+            host_linker.define_host_functions_on(&mut linker)?;
+        }
 
         // Same story for wasi-nn — the caller's ComponentLinker's
         // `enable_wasi_nn` state doesn't propagate into this fresh linker

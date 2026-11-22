@@ -204,10 +204,9 @@ impl wasmtime_wasi_nn::GraphRegistry for NamedGraphRegistry {
 // (whenever a WASI-p2 config is present on the JniComponentLinker — which
 // the WasmtimeComponentAdapter always sets, even to defaults). That JNI
 // call reaches `EnhancedComponentEngine::instantiate_component_with_wasi`,
-// which builds a FRESH `wasmtime::component::Linker` and does NOT consult
-// the caller's ComponentLinker. Host functions defined via `defineFunction`
-// are replayed onto the fresh linker via the global
-// COMPONENT_HOST_FUNCTION_REGISTRY; wasi-nn was previously not, so the
+// which builds a FRESH `wasmtime::component::Linker`. Host functions defined
+// via `defineFunction` are copied onto the fresh linker from the caller's
+// ComponentLinker (`define_host_functions_on`); wasi-nn was previously not, so the
 // `wasi:nn/{tensor,graph,inference,errors}` bindings the guest imports
 // resolved as "resource implementation is missing" at instantiate time.
 //
@@ -494,79 +493,6 @@ pub static NEXT_COMPONENT_HOST_FUNCTION_ID: std::sync::atomic::AtomicU64 =
 pub fn get_component_host_function_registry(
 ) -> &'static Mutex<HashMap<u64, Arc<ComponentHostFunctionEntry>>> {
     COMPONENT_HOST_FUNCTION_REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// Register every host function currently in the global component host-function
-/// registry onto `linker`, under its exact (possibly versioned) interface path.
-///
-/// The WASI capability-policy instantiation path (`instantiate_component_with_wasi`)
-/// builds a fresh `Linker` and only adds WASI. Without this, host functions defined
-/// via `defineFunction`/`define_function_by_path` (e.g. Fiji's host-callback bridge)
-/// are dropped and the component's corresponding import resolves as "not found".
-/// Registering functions a component does not import is harmless — wasmtime ignores
-/// linker definitions that are not requested.
-pub fn add_registered_host_functions_to_linker(
-    linker: &mut Linker<ComponentStoreData>,
-) -> WasmtimeResult<()> {
-    // Group by interface path: wasmtime's LinkerInstance::instance(name) may be called
-    // only once per name, so all funcs of an interface are added under one instance().
-    let mut by_iface: HashMap<String, Vec<Arc<ComponentHostFunctionEntry>>> = HashMap::new();
-    {
-        let registry =
-            get_component_host_function_registry()
-                .lock()
-                .map_err(|e| WasmtimeError::Concurrency {
-                    message: format!("Failed to lock component host function registry: {}", e),
-                })?;
-        for entry in registry.values() {
-            by_iface
-                .entry(entry.interface_path.clone())
-                .or_default()
-                .push(entry.clone());
-        }
-    }
-    if by_iface.is_empty() {
-        return Ok(());
-    }
-    linker.allow_shadowing(true);
-    for (iface, entries) in by_iface {
-        let mut root = linker.root();
-        let mut inst = root.instance(&iface).map_err(|e| WasmtimeError::Linker {
-            message: format!("Failed to get linker instance for '{}': {}", iface, e),
-        })?;
-        for entry in entries {
-            let fn_name = entry.function_name.clone();
-            let fn_entry = entry.clone();
-            inst.func_new(
-                &fn_name,
-                move |_store_ctx: StoreContextMut<'_, ComponentStoreData>,
-                      _func_type,
-                      params: &[Val],
-                      results: &mut [Val]| {
-                    let cv_params: Vec<ComponentValue> =
-                        params.iter().map(val_to_component_value).collect();
-                    let cv_results = fn_entry.callback.execute(&cv_params).map_err(|e| {
-                        wasmtime::Error::msg(format!("Host function callback failed: {}", e))
-                    })?;
-                    for (i, cv) in cv_results.iter().enumerate() {
-                        if i < results.len() {
-                            results[i] = component_value_to_val(cv).map_err(|e| {
-                                wasmtime::Error::msg(format!(
-                                    "Failed to convert result value: {}",
-                                    e
-                                ))
-                            })?;
-                        }
-                    }
-                    Ok(())
-                },
-            )
-            .map_err(|e| WasmtimeError::Linker {
-                message: format!("Failed to define host function '{}': {}", fn_name, e),
-            })?;
-        }
-    }
-    Ok(())
 }
 
 /// Entry in the component host function registry
@@ -1445,6 +1371,66 @@ impl ComponentLinker {
         Ok(())
     }
 
+    /// Define this linker's host functions on `target`, a separate wasmtime linker.
+    ///
+    /// Instantiation paths that build a fresh wasmtime linker (the WASI
+    /// capability-policy path, `instantiate_component_with_wasi`) use this so the
+    /// component sees exactly the host functions defined on *this* `ComponentLinker`
+    /// and never those of any other linker in the process. Functions are defined
+    /// synchronously, since those paths instantiate synchronously.
+    pub(crate) fn define_host_functions_on(
+        &self,
+        target: &mut Linker<ComponentStoreData>,
+    ) -> WasmtimeResult<()> {
+        if self.interface_function_entries.is_empty() {
+            return Ok(());
+        }
+        // Later definitions of the same name replace earlier ones, matching this
+        // linker's own behavior in `register_func_on_linker`.
+        target.allow_shadowing(true);
+        for (interface_path, entries) in &self.interface_function_entries {
+            let mut root = target.root();
+            let mut inst = root.instance(interface_path).map_err(|e| WasmtimeError::Linker {
+                message: format!(
+                    "Failed to get linker instance for '{}': {}",
+                    interface_path, e
+                ),
+            })?;
+            for (fn_name, fn_entry, _is_async) in entries {
+                let fn_entry = fn_entry.clone();
+                inst.func_new(
+                    fn_name,
+                    move |_store_ctx: StoreContextMut<'_, ComponentStoreData>,
+                          _func_type,
+                          params: &[Val],
+                          results: &mut [Val]| {
+                        let cv_params: Vec<ComponentValue> =
+                            params.iter().map(val_to_component_value).collect();
+                        let cv_results = fn_entry.callback.execute(&cv_params).map_err(|e| {
+                            wasmtime::Error::msg(format!("Host function callback failed: {}", e))
+                        })?;
+                        for (i, cv) in cv_results.iter().enumerate() {
+                            if i < results.len() {
+                                results[i] = component_value_to_val(cv).map_err(|e| {
+                                    wasmtime::Error::msg(format!(
+                                        "Failed to convert result value: {}",
+                                        e
+                                    ))
+                                })?;
+                            }
+                        }
+                        Ok(())
+                    },
+                )
+                .map_err(|e| WasmtimeError::Linker {
+                    message: format!("Failed to define host function '{}': {}", fn_name, e),
+                })?;
+            }
+        }
+        target.allow_shadowing(false);
+        Ok(())
+    }
+
     /// Define an async host function for a WIT interface.
     ///
     /// This is the async variant of [`define_function`]. It uses `func_new_async`
@@ -2267,9 +2253,6 @@ impl ComponentLinker {
     ///   silently added `wasmtime_wasi::p2::add_to_linker_sync` to its fresh
     ///   linker, so guests importing `wasi:cli/environment` etc. resolved
     ///   even when the caller forgot to call `enable_wasi_preview2()`.
-    /// - **Process-registered host functions**: replayed via
-    ///   `add_registered_host_functions_to_linker` (uses `allow_shadowing`,
-    ///   safe if already present).
     /// - **WASI-NN**: added iff any `ComponentLinker` in-process has
     ///   published `enable_wasi_nn` to the process-global.
     pub fn instantiate_owned(
@@ -2292,7 +2275,6 @@ impl ComponentLinker {
                 self.enable_wasi_preview2()?;
             }
         }
-        add_registered_host_functions_to_linker(&mut self.linker)?;
         add_wasi_nn_to_linker_if_enabled(&mut self.linker)?;
 
         let start_time = Instant::now();
