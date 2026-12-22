@@ -1,0 +1,10 @@
+before_install:
+  - sdk install java 23-open
+  - sdk use java 23-open
+  - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.94.0
+  - export PATH="$HOME/.cargo/bin:$PATH"
+  - rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-msvc x86_64-apple-darwin aarch64-apple-darwin
+  - mkdir -p .cross-compilation
+
+install:
+  - ./mvnw clean install -DskipTests -Dcheckstyle.skip -Dspotless.check.skip=true -Dpmd.skip=true -Dspotbugs.skip=true -Plinux-x86_64 -Dnative.host.target=x86_64-unknown-linux-gnu -Dnative.host.platform=linux-x86_64
