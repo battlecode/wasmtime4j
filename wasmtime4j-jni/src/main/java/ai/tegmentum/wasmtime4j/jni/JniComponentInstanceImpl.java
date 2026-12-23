@@ -498,6 +498,22 @@ public final class JniComponentInstanceImpl implements ComponentInstance {
   }
 
   @Override
+  public void setFuel(final long fuel) throws WasmException {
+    if (fuel < 0L) {
+      throw new IllegalArgumentException("fuel must be non-negative, got " + fuel);
+    }
+    if (!isValid()) {
+      throw new WasmException("Component instance is not valid");
+    }
+    try {
+      JniComponent.nativeSetFuel(
+          component.getEngine().getNativeHandle(), nativeInstance.getNativeHandle(), fuel);
+    } catch (final RuntimeException e) {
+      throw new WasmException("Failed to set fuel: " + e.getMessage(), e);
+    }
+  }
+
+  @Override
   public long fuelConsumed() throws WasmException {
     if (!isValid()) {
       throw new WasmException("Component instance is not valid");

@@ -462,6 +462,29 @@ public interface ComponentInstance extends AutoCloseable {
   }
 
   /**
+   * Sets the store's remaining fuel to {@code fuel}.
+   *
+   * <p>Delegates to the wasmtime store owned by this component instance and resets the {@link
+   * #fuelConsumed()} baseline to {@code fuel}, so subsequent consumption is measured from this
+   * point.
+   *
+   * <p>Note: instances created with a per-call fuel budget re-apply that budget at the start of
+   * every invocation, which overrides a value set here.
+   *
+   * <p>Default implementation throws {@link UnsupportedOperationException}; providers that host a
+   * wasmtime store per instance override.
+   *
+   * @param fuel the fuel to make available (must be non-negative)
+   * @throws WasmException if the store is not fuel-metered
+   * @throws IllegalArgumentException if {@code fuel} is negative
+   * @since 1.5.1
+   */
+  default void setFuel(final long fuel) throws WasmException {
+    throw new UnsupportedOperationException(
+        "setFuel requires a wasmtime store; provider must override");
+  }
+
+  /**
    * Reports the amount of fuel consumed since the last time the store's fuel was set.
    *
    * <p>Fuel is set at instantiation (from the caller's fuel cap) and re-set on each invocation for

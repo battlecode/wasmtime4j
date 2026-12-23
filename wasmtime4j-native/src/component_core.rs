@@ -1113,6 +1113,35 @@ impl EnhancedComponentEngine {
         Ok(remaining)
     }
 
+    /// Set the store's remaining fuel to `fuel` for the component instance keyed by `instance_id`.
+    ///
+    /// Also re-captures the fuel baseline so `fuel_consumed_on_instance` reports consumption
+    /// relative to this set. Errors if the store isn't fuel-metered.
+    pub fn set_fuel_on_instance(&self, instance_id: u64, fuel: u64) -> WasmtimeResult<()> {
+        let mut instances = self
+            .instances
+            .write()
+            .map_err(|_| WasmtimeError::Concurrency {
+                message: "Failed to acquire instances write lock".to_string(),
+            })?;
+
+        let handle = instances
+            .get_mut(&instance_id)
+            .ok_or_else(|| WasmtimeError::InvalidParameter {
+                message: format!("Instance {} not found", instance_id),
+            })?;
+
+        handle
+            .store
+            .set_fuel(fuel)
+            .map_err(|e| WasmtimeError::Runtime {
+                message: format!("Failed to set store fuel: {}", e),
+                backtrace: None,
+            })?;
+        handle.fuel_baseline = Some(fuel);
+        Ok(())
+    }
+
     /// Report fuel consumed since the last time the store's fuel was set.
     ///
     /// Computes `fuel_baseline - store.get_fuel()`. The baseline is captured at instantiation

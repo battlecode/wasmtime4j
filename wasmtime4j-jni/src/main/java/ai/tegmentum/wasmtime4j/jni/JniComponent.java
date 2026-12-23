@@ -508,6 +508,16 @@ public final class JniComponent {
   static native long nativeConsumeFuel(long engineHandle, long instanceId, long amount);
 
   /**
+   * Sets the wasmtime store's remaining fuel to {@code fuel} for the given component instance and
+   * resets the {@link #nativeFuelConsumed} baseline to that value.
+   *
+   * @param engineHandle the enhanced component engine handle
+   * @param instanceId the component instance ID whose store to refuel
+   * @param fuel the fuel to set (must be non-negative)
+   */
+  static native void nativeSetFuel(long engineHandle, long instanceId, long fuel);
+
+  /**
    * Reports the amount of fuel consumed against the wasmtime store since the last time its fuel was
    * set for the given component instance.
    *

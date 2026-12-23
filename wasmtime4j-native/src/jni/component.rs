@@ -1728,6 +1728,42 @@ pub extern "system" fn Java_ai_tegmentum_wasmtime4j_jni_JniComponent_nativeConsu
     })
 }
 
+/// Set the wasmtime store's remaining fuel to `fuel` for the component instance.
+///
+/// Delegates to `EnhancedComponentEngine::set_fuel_on_instance`, which also resets the
+/// `fuelConsumed()` baseline. Throws a Java exception if the store isn't fuel-metered.
+#[no_mangle]
+pub extern "system" fn Java_ai_tegmentum_wasmtime4j_jni_JniComponent_nativeSetFuel(
+    mut env: JNIEnv,
+    _class: JClass,
+    engine_ptr: jlong,
+    instance_id: jlong,
+    fuel: jlong,
+) {
+    jni_utils::jni_try_with_default(&mut env, (), || {
+        use crate::error::WasmtimeError;
+        if engine_ptr == 0 {
+            return Err(WasmtimeError::InvalidParameter {
+                message: "Engine pointer is null".to_string(),
+            });
+        }
+        if instance_id == 0 {
+            return Err(WasmtimeError::InvalidParameter {
+                message: "Instance ID is zero".to_string(),
+            });
+        }
+        if fuel < 0 {
+            return Err(WasmtimeError::InvalidParameter {
+                message: format!("setFuel fuel must be non-negative, got {}", fuel),
+            });
+        }
+        let engine =
+            unsafe { &*(engine_ptr as *const crate::component_core::EnhancedComponentEngine) };
+        engine.set_fuel_on_instance(instance_id as u64, fuel as u64)?;
+        Ok(())
+    })
+}
+
 /// Report fuel consumed since the last time the store's fuel was set for the component instance.
 ///
 /// Delegates to `EnhancedComponentEngine::fuel_consumed_on_instance`. Returns 0 for instances
